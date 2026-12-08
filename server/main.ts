@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
-import { delimiter, join } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../shared/errors';
@@ -36,7 +36,7 @@ if (options.version) {
 }
 const home = env['REVIEW_BOSS_HOME'] ?? join(homedir(), '.review-boss');
 const roots = (env['REVIEW_BOSS_ROOTS'] ?? join(homedir(), 'develops')).split(':').filter(Boolean);
-const packDirs = (env['REVIEW_BOSS_RULE_PACKS'] ?? '').split(delimiter).filter(Boolean);
+const packDirs = (env['REVIEW_BOSS_RULE_PACKS'] ?? '').split(':').filter(Boolean);
 let rulePacks: LoadedRulePack[] = [];
 if (packDirs.length > 0) {
   try {

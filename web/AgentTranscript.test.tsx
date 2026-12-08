@@ -142,11 +142,11 @@ describe('agent detail content', () => {
     expect(detail.querySelector('details')).toBeNull();
   });
 
-  it('notes when assistant reasoning is hidden for a private rule pack run', async () => {
+  it('notes when assistant reasoning and tool payloads are hidden for a private rule pack run', async () => {
     const { detail } = await openDetail({ ...done, transcriptRedacted: true });
     expect(
       await within(detail).findByText(
-        'Assistant reasoning is hidden because this run uses a private rule pack.',
+        'Assistant reasoning and tool payloads are hidden because this run uses a private rule pack.',
       ),
     ).toBeTruthy();
   });

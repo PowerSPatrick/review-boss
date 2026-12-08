@@ -20,12 +20,16 @@ export const MAX_CHARS = 20_000; // also the limit on a prompt override
 // The repo file that defines the extra reviewer `key`.
 export const extraReviewerFile = (key: string): string => `${DIR}${key}.md`;
 
-// `reserved` = keys an extra may not take (built-in reviewers, Cartographer).
+// Reserved keys an extra reviewer may not take: either a list (assumed built-in) or a map from
+// key to the reason shown in the error message (e.g. "a built-in agent" vs "a rule-pack agent").
+export type ReservedAgents = readonly string[] | ReadonlyMap<string, string>;
+
+// `reserved` = keys an extra may not take (built-in agents and rule-pack reviewers).
 export async function discoverExtraReviewers(
   exec: Exec,
   cwd: string,
   baseSha: string,
-  reserved: string[],
+  reserved: ReservedAgents,
 ): Promise<ExtraReviewers> {
   const git = async (...args: string[]) => (await exec('git', args, { cwd })).stdout;
   const paths = (await git('ls-tree', '--name-only', '-z', `${baseSha}:${DIR}`).catch(() => ''))
@@ -46,16 +50,21 @@ export async function discoverExtraReviewers(
 }
 
 // A reviewer from a repo file, or why the file can't be one.
-function parseReviewerFile(
-  key: string,
-  text: string,
-  reserved: readonly string[],
-): Reviewer | string {
+function parseReviewerFile(key: string, text: string, reserved: ReservedAgents): Reviewer | string {
   return parseReviewerMarkdown(key, text, {
     reserved,
     intro: (name) =>
       `You are the ${name} reviewer, a reviewer this repository defines in ${extraReviewerFile(key)}.`,
   });
+}
+
+function reservedReasonFor(
+  key: string,
+  reserved: ReservedAgents,
+  fallback: string,
+): string | undefined {
+  if ('get' in reserved) return reserved.get(key);
+  return reserved.includes(key) ? fallback : undefined;
 }
 
 // Shared parser for extra reviewer Markdown files (both repo `.pr-review/reviewers/` and external
@@ -67,10 +76,11 @@ export function parseReviewerMarkdown(
     reserved,
     intro,
     reservedReason = 'a built-in agent',
-  }: { reserved: readonly string[]; intro: (name: string) => string; reservedReason?: string },
+  }: { reserved: ReservedAgents; intro: (name: string) => string; reservedReason?: string },
 ): Reviewer | string {
   if (!KEY.test(key)) return 'the file name must be a lowercase key (letters, digits, "-" or "_")';
-  if (reserved.includes(key)) return `"${key}" is ${reservedReason}; rename the file`;
+  const reason = reservedReasonFor(key, reserved, reservedReason);
+  if (reason !== undefined) return `"${key}" is ${reason}; rename the file`;
 
   const front = readFrontMatter(text);
   if (typeof front === 'string') return front;

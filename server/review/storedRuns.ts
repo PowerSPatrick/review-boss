@@ -180,6 +180,26 @@ export function anyRunActiveAnywhere(db: Db): boolean {
   );
 }
 
+// Allowlist redaction for runs backed by private rule packs: drops assistant reasoning text and
+// strips tool inputs/outputs (which under the hc backend include task.md and findings.json),
+// keeping only tool names and permission denials.
+export function redactTranscriptEntry(entry: TranscriptEntry): TranscriptEntry | null {
+  switch (entry.kind) {
+    case 'text': {
+      return null;
+    }
+    case 'tool_use': {
+      return { ...entry, input: null };
+    }
+    case 'tool_result': {
+      return { ...entry, content: '' };
+    }
+    case 'denied': {
+      return entry;
+    }
+  }
+}
+
 // The stored transcript of one of this session's runs; undefined for an unknown run.
 export function readTranscript(
   db: Db,
@@ -198,5 +218,11 @@ export function readTranscript(
     )
     .all(runId);
   const entries = rows.map((r) => ({ seq: r.seq, entry: readStoredJson<TranscriptEntry>(r.json) }));
-  return run.redacted === 1 ? entries.filter((e) => e.entry.kind !== 'text') : entries;
+  if (run.redacted !== 1) return entries;
+  const redacted: StoredEntry[] = [];
+  for (const item of entries) {
+    const safe = redactTranscriptEntry(item.entry);
+    if (safe !== null) redacted.push({ seq: item.seq, entry: safe });
+  }
+  return redacted;
 }

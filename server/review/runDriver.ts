@@ -14,7 +14,7 @@ import type { Session } from '../session';
 import { ConfigError } from './config';
 import type { Brief } from './plan';
 import { runLabel, runName } from './runNames';
-import { sentRules, type SessionEvent } from './storedRuns';
+import { redactTranscriptEntry, sentRules, type SessionEvent } from './storedRuns';
 
 export interface AgentRunsDeps {
   db: Db;
@@ -55,7 +55,8 @@ export const NO_USAGE: Usage = {
 // Cartographer run (cartographerRun.ts) share. It writes nothing once the server stops or the
 // run's session is closed.
 export class RunDriver {
-  private redactTranscript = false;
+  // Set by prepare() before runAgent() starts; null fails closed (redacts) until explicitly cleared.
+  private redactTranscript: boolean | null = null;
 
   constructor(
     private readonly control: RunControl,
@@ -123,12 +124,13 @@ export class RunDriver {
         )
         .get(id)?.m ?? 0;
     return (entry) => {
-      // Runs backed by private rule packs withhold assistant reasoning text from storage and SSE.
-      if (this.redactTranscript && entry.kind === 'text') return;
-      saveEntry.run(id, ++seq, JSON.stringify(entry));
+      // Runs backed by private rule packs redact by allowlist before storage and SSE emission.
+      const out = this.redactTranscript === false ? entry : redactTranscriptEntry(entry);
+      if (out === null) return;
+      saveEntry.run(id, ++seq, JSON.stringify(out));
       control.emit(session.id, {
         event: 'transcript',
-        data: { runId: id, agentKey, seq, entry },
+        data: { runId: id, agentKey, seq, entry: out },
       });
     };
   }

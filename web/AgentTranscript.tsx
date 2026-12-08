@@ -39,7 +39,7 @@ export function AgentTranscript({
     return (
       <p className="faint">
         {redacted
-          ? 'Assistant reasoning is hidden because this run uses a private rule pack.'
+          ? 'Assistant reasoning and tool payloads are hidden because this run uses a private rule pack.'
           : 'No transcript stored for this run.'}
       </p>
     );
@@ -49,7 +49,8 @@ export function AgentTranscript({
       <summary>Transcript ({entries.length})</summary>
       {redacted && (
         <p className="muted">
-          Assistant reasoning is hidden because this run uses a private rule pack.
+          Assistant reasoning and tool payloads are hidden because this run uses a private rule
+          pack.
         </p>
       )}
       {error !== null && <p role="alert">Could not load the transcript: {error}</p>}

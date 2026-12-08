@@ -139,7 +139,10 @@ export async function reviewPlan(
 ): Promise<ReviewPlan> {
   const rulePacks = deps.rulePacks ?? [];
   const packReviewers = rulePacks.flatMap((p) => p.reviewers);
-  const reserved = [...BUILT_IN_AGENTS.map((a) => a.key), ...packReviewers.map((r) => r.key)];
+  const reserved = new Map<string, string>([
+    ...BUILT_IN_AGENTS.map((a): [string, string] => [a.key, 'a built-in agent']),
+    ...packReviewers.map((r): [string, string] => [r.key, 'a rule-pack agent']),
+  ]);
   // Read from the main repo, which holds the fetched commits and outlives the worktree.
   const extras = await discoverExtraReviewers(deps.exec, session.repo, session.baseSha, reserved);
   const agents: Agent[] = [...REVIEWERS, ...packReviewers, ...extras.reviewers, CARTOGRAPHER];

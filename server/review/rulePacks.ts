@@ -31,6 +31,7 @@ export interface PackRule {
 }
 
 export interface PackReviewer extends Reviewer {
+  kind: 'pack-reviewer';
   packId: string;
   visibility: PackVisibility;
   file: string; // logical label: `pack/<packId>/reviewers/<key>.md`
@@ -98,29 +99,27 @@ export function parsePackManifest(raw: string): RulePackManifest {
   };
 }
 
-export function isPackReviewer(agent: { key: string }): agent is PackReviewer {
-  return 'packId' in agent;
+export function isPackReviewer(agent: { key: string; kind?: string }): agent is PackReviewer {
+  return agent.kind === 'pack-reviewer';
 }
 
 // Resolves a path inside `root` and refuses symlinks or traversal escaping the pack root.
-async function readPackFile(root: string, ...segments: string[]): Promise<string> {
-  const candidate = join(root, ...segments);
-  const resolved = await realpath(candidate);
+async function resolveInside(root: string, ...segments: string[]): Promise<string> {
+  const resolved = await realpath(join(root, ...segments));
   const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
   if (!resolved.startsWith(prefix)) {
     throw new RulePackError(`Refusing to read "${segments.join('/')}": escapes pack root`);
   }
-  return readFile(resolved, 'utf8');
+  return resolved;
 }
 
-async function listDirIfExists(root: string, sub: string): Promise<string[] | null> {
-  const target = join(root, sub);
+async function readPackFile(root: string, ...segments: string[]): Promise<string> {
+  return readFile(await resolveInside(root, ...segments), 'utf8');
+}
+
+async function listDirIfExists(root: string, ...segments: string[]): Promise<string[] | null> {
   try {
-    const resolved = await realpath(target);
-    const prefix = root.endsWith(sep) ? root : `${root}${sep}`;
-    if (!resolved.startsWith(prefix)) {
-      throw new RulePackError(`Refusing to read "${sub}": escapes pack root`);
-    }
+    const resolved = await resolveInside(root, ...segments);
     return (await readdir(resolved)).toSorted(byCodeUnit);
   } catch (e) {
     if (errorCode(e) === 'ENOENT') return null;
@@ -142,7 +141,7 @@ async function loadPackRules(
         `Pack "${manifest.id}": invalid reviewer folder "rules/${reviewerKey}"`,
       );
     }
-    const files = (await listDirIfExists(root, join('rules', reviewerKey))) ?? [];
+    const files = (await listDirIfExists(root, 'rules', reviewerKey)) ?? [];
     const mdFiles = files.filter((f) => f.endsWith('.md') && !f.startsWith('.'));
     if (mdFiles.length === 0) continue;
     rules[reviewerKey] = await Promise.all(
@@ -189,6 +188,7 @@ async function loadPackReviewers(
     taken.push(parsed.key);
     reviewers.push({
       ...parsed,
+      kind: 'pack-reviewer',
       packId: manifest.id,
       visibility: manifest.visibility,
       file: label,
