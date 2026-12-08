@@ -154,7 +154,7 @@ const spawned = (i = 0) => {
   if (!call) throw new Error(`no agent run #${i}`);
   const { args } = call;
   return {
-    prompt: args[args.indexOf('-p') + 1] ?? '',
+    prompt: call.stdin ?? '',
     model: args[args.indexOf('--model') + 1],
   };
 };

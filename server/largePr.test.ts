@@ -149,7 +149,7 @@ async function reviewPrompt(fixtureOpts: FixtureOptions) {
   await app.close();
   const call = reviewer();
   if (!call) throw new Error('the reviewer was never spawned');
-  return { prompt: call.args[1], session };
+  return { prompt: call.stdin, session };
 }
 
 describe('reviewer input', () => {

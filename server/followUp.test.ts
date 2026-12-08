@@ -91,7 +91,7 @@ async function openSession({
   });
   const routed: SpawnAgent = (cmd, args, opts) => {
     const system = args[args.indexOf('--append-system-prompt') + 1] ?? '';
-    const prompt = args[1] ?? '';
+    const prompt = opts.stdin ?? '';
     let script: FakeScript;
     if (system.startsWith(FOLLOW_UP_OPENING)) {
       followUpPrompts.push(prompt);

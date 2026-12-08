@@ -30,6 +30,8 @@ claude -p "<user prompt>" \
   --json-schema '<review result JSON schema>'
 ```
 
+The user prompt goes in on **stdin**, not as an argv element: Linux caps a single argv element at 128 KiB (`MAX_ARG_STRLEN`), and a large PR diff exceeded that, so spawning failed with `E2BIG`. `spawnAgent` writes the prompt to the child's stdin when it is given one; `-p` still reads the prompt from stdin, so the flag stays.
+
 `SETTINGS_JSON` is built by the server, with `$HOME` and the worktree path filled in:
 
 ```json

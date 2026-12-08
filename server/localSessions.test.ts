@@ -268,7 +268,7 @@ describe('local sessions', () => {
     expect(run).toMatchObject({ status: 'done', error: null });
     const call = spawn.calls[0];
     if (!call) throw new Error('the reviewer never ran');
-    const prompt = call.args[call.args.indexOf('-p') + 1] ?? '';
+    const prompt = call.stdin ?? '';
     expect(prompt).toMatch(/^Review the local changes\./);
     expect(prompt).toContain('untracked.ts');
     expect(prompt.split('<untrusted-pr-content>', 1)[0]).not.toContain('LOCAL RULE');
@@ -303,7 +303,7 @@ describe('local sessions', () => {
     for (let i = 0; i < 200 && spawn.calls.length === 0; i++)
       await new Promise((r) => setTimeout(r, 10));
 
-    const prompt = spawn.calls[0]?.args[1] ?? '';
+    const prompt = spawn.calls[0]?.stdin ?? '';
     const prior = prompt.slice(prompt.indexOf('### Prior issues'));
     expect(prior).toContain('- untracked.ts:1 (accepted, at');
     expect(prior).toContain('Note in this session.');

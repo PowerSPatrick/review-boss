@@ -114,7 +114,7 @@ describe('POST /api/sessions/:id/explain', () => {
     expect(system).toMatch(/line of the definition/);
     expect(system).toMatch(/exactly as .* backticks/);
 
-    const prompt = args[1];
+    const prompt = call.stdin;
     if (prompt === undefined) throw new Error('the agent got no prompt');
     const fenced = prompt.slice(
       prompt.indexOf('<untrusted-pr-content>'),

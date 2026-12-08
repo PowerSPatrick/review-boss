@@ -1,3 +1,7 @@
+import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it } from 'vitest';
 
 import { consolidationSpec } from '../consolidation';
@@ -14,6 +18,7 @@ import { REVIEWERS, reviewerSpec } from '../review/reviewers';
 import { fakeClaude, loadFixtureSchema, loadTranscript, withResult } from '../testing/fakeClaude';
 import { createCliRunner } from './cliRunner';
 import type { AgentEvent, AgentSpec } from './runner';
+import { type SpawnAgent, spawnAgent } from './spawn';
 
 const spec: AgentSpec = {
   key: 'security',
@@ -24,6 +29,38 @@ const spec: AgentSpec = {
 };
 const input = { cwd: '/work/pr-1', prompt: 'Review this PR.' };
 const sample = loadTranscript('security-sample');
+
+// The E2E test's stand-in for `claude`: reads the prompt from stdin, then reports its byte
+// length as a stream-json result. Its shebang is the absolute node path, so no PATH is needed
+// to run it; the runner still has to find it as `claude` on the PATH it is given.
+const stdinEcho = String.raw`#!${process.execPath}
+const chunks = [];
+process.stdin.on('data', (c) => chunks.push(c));
+process.stdin.on('end', () => {
+  process.stdout.write(
+    JSON.stringify({
+      type: 'result',
+      subtype: 'success',
+      structured_output: { bytes: Buffer.concat(chunks).length },
+      usage: {},
+      total_cost_usd: 0,
+      modelUsage: {},
+    }) + '\n',
+  );
+});
+`;
+
+const bytesSpec: AgentSpec = {
+  key: 'stdin-e2e',
+  model: 'haiku',
+  systemPrompt: '',
+  outputSchema: {
+    type: 'object',
+    required: ['bytes'],
+    properties: { bytes: { type: 'integer' } },
+  },
+  readOutput: (output) => ({ output }),
+};
 
 async function collect(events: AsyncIterable<AgentEvent>) {
   const out: AgentEvent[] = [];
@@ -96,7 +133,11 @@ describe('CLI AgentRunner', () => {
     expect(call.env['CLAUDE_CODE_DISABLE_AUTO_MEMORY']).toBe('1');
     const a = call.args;
     const after = (flag: string) => a[a.indexOf(flag) + 1];
-    expect(a.slice(0, 2)).toEqual(['-p', 'Review this PR.']);
+    // The prompt is sent on stdin, not in argv: Linux caps a single argv element at 128 KiB
+    // (MAX_ARG_STRLEN), so a big PR's prompt in argv fails with E2BIG.
+    expect(a[0]).toBe('-p');
+    expect(a).not.toContain(input.prompt);
+    expect(call.stdin).toBe(input.prompt);
     expect(after('--model')).toBe('haiku');
     expect(after('--output-format')).toBe('stream-json');
     expect(a).toEqual(
@@ -391,5 +432,45 @@ describe('CLI AgentRunner', () => {
     });
     expect((await iter.next()).done).toBe(true);
     expect(spawn.killed).toEqual(['SIGTERM']);
+  });
+
+  it('carries a prompt larger than the 128 KiB argv limit end to end, through the real spawnAgent', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'rb-stdin-'));
+    const exe = join(dir, 'claude');
+    await writeFile(exe, stdinEcho);
+    await chmod(exe, 0o755);
+    try {
+      const r = createCliRunner({
+        spawn: spawnAgent,
+        userHome: '/home/user',
+        env: { PATH: dir },
+      });
+      // Larger than Linux's MAX_ARG_STRLEN (128 KiB per argv element): as an argv element
+      // this prompt fails with E2BIG; on stdin it arrives whole.
+      const prompt = 'x'.repeat(200 * 1024);
+      const out = await collect(r.start(bytesSpec, { cwd: dir, prompt }).events);
+      const result = out.find((e) => e.type === 'result');
+      if (!result) throw new Error('no result event');
+      const { output } = result;
+      if (!isJsonObject(output)) throw new Error('the result is not an object');
+      expect(output['bytes']).toBe(prompt.length);
+      expect(out.at(-1)).toEqual({ type: 'status', status: 'done' });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('marks the run failed when spawn throws synchronously, and start does not throw', async () => {
+    const throwing: SpawnAgent = () => {
+      throw Object.assign(new Error('spawn E2BIG'), { code: 'E2BIG' });
+    };
+    const r = createCliRunner({ spawn: throwing, userHome: '/home/user' });
+    const handle = r.start(spec, input); // must not throw
+    const out = await collect(handle.events);
+    expect(out.at(-1)).toMatchObject({
+      type: 'status',
+      status: 'error',
+      error: expect.stringContaining('E2BIG') as unknown,
+    });
   });
 });
