@@ -161,9 +161,9 @@ describe('base architecture map cache', () => {
     expect(
       execFileSync('git', ['worktree', 'list'], { cwd: fixture.path }).toString(),
     ).not.toContain(baseCall.cwd);
-    expect(baseCall.args[1]).toContain(fixture.baseSha);
+    expect(baseCall.stdin).toContain(fixture.baseSha);
     // The PR's changed file names are PR-controlled: they sit inside the untrusted fence.
-    const basePrompt = baseCall.args[1] ?? '';
+    const basePrompt = baseCall.stdin ?? '';
     expect(basePrompt.indexOf('feature.ts')).toBeGreaterThan(
       basePrompt.indexOf('<untrusted-pr-content>'),
     );
@@ -173,7 +173,7 @@ describe('base architecture map cache', () => {
     expect(slice.calls).toHaveLength(1);
     const [sliceCall] = slice.calls;
     if (!sliceCall) throw new Error('no slice run');
-    const slicePrompt = sliceCall.args[1];
+    const slicePrompt = sliceCall.stdin;
     expect(slicePrompt).toMatch(/^Map the system around pull request #8\./);
     expect(slicePrompt).toContain('<base-architecture-map');
     expect(slicePrompt).toContain('"id":"sqlite"');
@@ -196,7 +196,7 @@ describe('base architecture map cache', () => {
     expect(second.run.status).toBe('done');
     expect(base.calls).toHaveLength(1);
     expect(slice.calls).toHaveLength(2);
-    expect(slice.calls[1]?.args[1]).toContain('"id":"sqlite"');
+    expect(slice.calls[1]?.stdin).toContain('"id":"sqlite"');
     expect(second.run.costUsd).toBeCloseTo(0.00547089, 8);
     await app.close();
   });

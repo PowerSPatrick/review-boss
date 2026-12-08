@@ -175,7 +175,7 @@ describe('Cartographer', () => {
     const { args, cwd } = call;
     expect(cwd).toBe(session.worktreePath);
     expect(flag(args, '--model')).toBe('sonnet');
-    const prompt = args[1] ?? '';
+    const prompt = call.stdin ?? '';
     expect(prompt).toMatch(/^Map the system around pull request #8\./);
     const fenced = prompt.slice(
       prompt.indexOf('<untrusted-pr-content>'),
@@ -398,7 +398,7 @@ describe('Cartographer', () => {
       const { args, cwd } = call;
       expect(cwd).toBe(session.worktreePath);
       expect(flag(args, '--model')).toBe('haiku');
-      const prompt = args[1] ?? '';
+      const prompt = call.stdin ?? '';
       expect(prompt).toMatch(/^Find the neighbours of the `target` node/);
       // The node's id, label and files come from an agent's map of PR content: inside the fence.
       const fenced = prompt.slice(prompt.indexOf('<untrusted-map>'));
