@@ -3,7 +3,7 @@ import type { Db } from '../db';
 import { readStoredJson } from '../json';
 import { FOLLOW_UP } from './followUp';
 import type { Finding, ReviewResult } from './reviewers';
-import type { ReviewerRules } from './rules';
+import type { ReviewerRules, RuleSource } from './rules';
 
 // Agent runs as stored in agent_runs, findings and transcript_entries, read back as the API and
 // SSE send them. AgentRuns (agentRuns.ts) writes them.
@@ -39,6 +39,8 @@ export interface AgentRun {
   findings: StoredFinding[];
   rulesUsed: ReviewResult['rulesUsed']; // as reported by the reviewer; [] until done
   rulesSent: SentRule[]; // what the server put in the prompt; [] until the context is gathered
+  // True when the run uses a private rule pack and assistant reasoning is withheld.
+  transcriptRedacted?: boolean;
 }
 
 // A finding as stored: the optional fields come back null.
@@ -51,7 +53,7 @@ export interface StoredFinding extends Omit<Finding, 'endLine' | 'suggestedFix'>
 // One rule as sent to a run (spec §5): `skipped` = left out to keep the prompt bounded.
 export interface SentRule {
   name: string;
-  source: 'project' | 'default';
+  source: RuleSource;
   scope?: string;
   truncated?: true;
   skipped?: true;
@@ -97,10 +99,14 @@ export function readRun(
   const row = db
     .prepare<
       [number],
-      Omit<AgentRun, 'name' | 'verdict' | 'findings' | 'rulesUsed' | 'rulesSent'> & {
+      Omit<
+        AgentRun,
+        'name' | 'verdict' | 'findings' | 'rulesUsed' | 'rulesSent' | 'transcriptRedacted'
+      > & {
         rawResult: string | null;
         agentName: string | null;
         rulesSent: string | null;
+        transcriptRedacted: number;
       }
     >(
       `SELECT id, session_id AS sessionId, agent_key AS agentKey, model, status, started_at AS startedAt,
@@ -108,11 +114,11 @@ export function readRun(
          fresh_input_tokens AS freshInputTokens, cache_read_tokens AS cacheReadTokens,
          cache_creation_tokens AS cacheCreationTokens, num_turns AS numTurns, output_tokens AS outputTokens, cost_usd AS costUsd,
          summary, error, extra_instructions AS extraInstructions, raw_result AS rawResult, agent_name AS agentName,
-         rules_sent AS rulesSent FROM agent_runs WHERE id = ?`,
+         rules_sent AS rulesSent, transcript_redacted AS transcriptRedacted FROM agent_runs WHERE id = ?`,
     )
     .get(id);
   if (!row) return undefined;
-  const { rawResult, agentName, rulesSent, ...run } = row;
+  const { rawResult, agentName, rulesSent, transcriptRedacted, ...run } = row;
   const findings = db
     .prepare<[number], StoredFinding>(
       `SELECT id, severity, file, line, end_line AS endLine, title, body, suggested_fix AS suggestedFix
@@ -129,6 +135,7 @@ export function readRun(
     rulesUsed:
       rawResult === null ? [] : (readStoredJson<Partial<ReviewResult>>(rawResult).rulesUsed ?? []),
     rulesSent: rulesSent === null ? [] : readStoredJson<SentRule[]>(rulesSent),
+    ...(transcriptRedacted === 1 && { transcriptRedacted: true }),
   };
 }
 
@@ -180,7 +187,9 @@ export function readTranscript(
   runId: number,
 ): StoredEntry[] | undefined {
   const run = db
-    .prepare<[number, number]>(`SELECT 1 FROM agent_runs WHERE id = ? AND session_id = ?`)
+    .prepare<[number, number], { redacted: number }>(
+      `SELECT transcript_redacted AS redacted FROM agent_runs WHERE id = ? AND session_id = ?`,
+    )
     .get(runId, sessionId);
   if (run === undefined) return undefined;
   const rows = db
@@ -188,5 +197,6 @@ export function readTranscript(
       `SELECT seq, entry_json AS json FROM transcript_entries WHERE agent_run_id = ? ORDER BY seq`,
     )
     .all(runId);
-  return rows.map((r) => ({ seq: r.seq, entry: readStoredJson<TranscriptEntry>(r.json) }));
+  const entries = rows.map((r) => ({ seq: r.seq, entry: readStoredJson<TranscriptEntry>(r.json) }));
+  return run.redacted === 1 ? entries.filter((e) => e.entry.kind !== 'text') : entries;
 }

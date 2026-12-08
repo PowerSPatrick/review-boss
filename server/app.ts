@@ -10,6 +10,7 @@ import { type Exec, exec as realExec } from './exec';
 import { ghGitHub, type GitHub, withSlugCache } from './github';
 import { AgentRuns } from './review/agentRuns';
 import { BUILT_IN_AGENTS } from './review/plan';
+import type { LoadedRulePack } from './review/rulePacks';
 import { registerAgentRoutes } from './routes/agents';
 import { registerCodeRoutes } from './routes/code';
 import type { RouteContext } from './routes/context';
@@ -38,6 +39,8 @@ export interface AppOptions {
   checkUpdatesOnStart?: boolean;
   // Started by bin/review-boss (main.ts, REVIEW_BOSS_LAUNCHER=1): Update & restart can be offered.
   launcher?: Launcher;
+  // External rule packs (REVIEW_BOSS_RULE_PACKS or pre-loaded in memory by a host wrapper).
+  rulePacks?: readonly LoadedRulePack[];
 }
 
 // Used when no runner is configured: every run fails straight away.
@@ -53,11 +56,18 @@ const noRunner: AgentRunner = {
   },
 };
 
-const agentName = (key: string) => BUILT_IN_AGENTS.find((a) => a.key === key)?.name ?? key;
+const agentNames = (packs: readonly LoadedRulePack[]) => {
+  const packReviewers = packs.flatMap((p) => p.reviewers);
+  return (key: string) =>
+    BUILT_IN_AGENTS.find((a) => a.key === key)?.name ??
+    packReviewers.find((r) => r.key === key)?.name ??
+    key;
+};
 
 export function buildApp(opts: AppOptions): FastifyInstance {
   const now = opts.now ?? (() => new Date());
   const exec = opts.exec ?? realExec;
+  const rulePacks = opts.rulePacks ?? [];
   // `pr` in POST /api/sessions is a number or a URL/`#7` string: a deliberate union type, which
   // ajv's strict mode otherwise warns about at startup.
   const app = Fastify({ ajv: { customOptions: { allowUnionTypes: true } } });
@@ -72,7 +82,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     home: opts.home,
     runner,
     now,
-    names: agentName,
+    names: agentNames(rulePacks),
   });
   const openStreams = new Set<() => void>();
   const sessions = new SessionStore({ db, exec, github, home: opts.home, now, agents: agentRuns });
@@ -117,6 +127,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     terminals: opts.terminals,
     runnerFallback: opts.runnerFallback ?? null,
     openStreams,
+    rulePacks,
   };
   registerRepoRoutes(app, ctx);
   registerSessionRoutes(app, ctx);

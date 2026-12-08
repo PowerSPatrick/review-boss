@@ -109,17 +109,7 @@ function PromptText({
   text: string;
   onText: (text: string) => void;
 }): JSX.Element {
-  // An extra reviewer's prompt is edited in its file in the repo: all of it is read-only here.
-  if (!view.editable)
-    return (
-      <div className="stack grow">
-        <p className="muted">
-          This reviewer is defined by <code>{view.file}</code>; its prompt is edited in that file in
-          the repo.
-        </p>
-        <pre className="prompt-fixed">{view.before + view.text + view.after}</pre>
-      </div>
-    );
+  if (!view.editable) return <ReadOnlyPrompt view={view} />;
   return (
     <div className="stack grow">
       {view.before !== '' && <pre className="prompt-fixed">{view.before}</pre>}
@@ -132,6 +122,34 @@ function PromptText({
         />
       </label>
       {view.after !== '' && <pre className="prompt-fixed">{view.after}</pre>}
+    </div>
+  );
+}
+
+function ReadOnlyPrompt({ view }: { view: Extract<PromptView, { editable: false }> }): JSX.Element {
+  if (view.redacted === true)
+    return (
+      <div className="stack grow">
+        <p className="muted">
+          This reviewer comes from private rule pack <code>{view.pack}</code>; its prompt is hidden.
+        </p>
+      </div>
+    );
+  return (
+    <div className="stack grow">
+      <p className="muted">
+        {view.file.startsWith('pack/') ? (
+          <>
+            This reviewer is defined by rule pack <code>{view.file}</code>.
+          </>
+        ) : (
+          <>
+            This reviewer is defined by <code>{view.file}</code>; its prompt is edited in that file
+            in the repo.
+          </>
+        )}
+      </p>
+      <pre className="prompt-fixed">{view.before + view.text + view.after}</pre>
     </div>
   );
 }

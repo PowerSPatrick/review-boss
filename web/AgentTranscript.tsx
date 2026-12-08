@@ -11,11 +11,13 @@ export function AgentTranscript({
   runId,
   live,
   finished,
+  redacted = false,
 }: {
   sessionId: number;
   runId: number;
   live: StoredEntry[];
   finished?: boolean;
+  redacted?: boolean;
 }): JSX.Element {
   const [stored, setStored] = useState<StoredEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,11 +36,22 @@ export function AgentTranscript({
 
   // Runs from before transcripts were stored have none.
   if (finished && stored && entries.length === 0)
-    return <p className="faint">No transcript stored for this run.</p>;
+    return (
+      <p className="faint">
+        {redacted
+          ? 'Assistant reasoning is hidden because this run uses a private rule pack.'
+          : 'No transcript stored for this run.'}
+      </p>
+    );
 
   return (
     <details>
       <summary>Transcript ({entries.length})</summary>
+      {redacted && (
+        <p className="muted">
+          Assistant reasoning is hidden because this run uses a private rule pack.
+        </p>
+      )}
       {error !== null && <p role="alert">Could not load the transcript: {error}</p>}
       {!stored && error === null && (
         <p className="row">

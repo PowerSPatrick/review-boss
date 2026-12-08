@@ -3,20 +3,25 @@ import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { Exec } from '../exec';
+import type { LoadedRulePack, PackRule, PackVisibility } from './rulePacks';
 
 // Rules discovery (spec §5). Everything is read from the BASE commit, never the PR head or
 // worktree, so a PR can't rewrite its own rules (ADR 0001).
 
-// Precedence tiers, highest first.
-export type RuleTier = 'pr-review' | 'agents' | 'adr' | 'tool-config' | 'default';
+// Precedence tiers, highest first (mandatory rule packs sit above project rules).
+export type RuleTier = 'pr-review' | 'agents' | 'adr' | 'tool-config' | 'pack' | 'default';
+export type RuleSource = 'project' | 'pack' | 'default';
 
 export interface Rule {
-  name: string; // repo path for project rules, `default/<reviewer>/<concern>.md` for bundled ones
-  source: 'project' | 'default';
+  name: string; // repo path, `pack/<id>/<reviewer>/<file>.md`, or `default/<reviewer>/<concern>.md`
+  source: RuleSource;
   tier: RuleTier;
   content: string;
   scope?: string; // nested AGENTS.md/CLAUDE.md: the directory it governs, e.g. `app/models/`
   truncated?: boolean;
+  packId?: string;
+  visibility?: PackVisibility;
+  mandatory?: boolean;
 }
 
 export interface ReviewerRules {
@@ -134,13 +139,40 @@ function withinBudget(agentFiles: Rule[]): { scoped: Rule[]; skipped: string[] }
   return { scoped, skipped };
 }
 
-// A reviewer's project rules (`.pr-review/rules/<key>/`) and the bundled defaults for it. A project
-// rule with the same concern (file name) as a bundled one replaces it.
-function ownRules(key: string, prReview: Rule[]): { own: Rule[]; defaults: Rule[] } {
+const toPackRule = (r: PackRule): Rule => ({
+  name: r.name,
+  source: 'pack',
+  tier: 'pack',
+  content: r.content,
+  ...(r.truncated === true && { truncated: true }),
+  packId: r.packId,
+  visibility: r.visibility,
+  mandatory: r.mandatory,
+});
+
+// A reviewer's project rules (`.pr-review/rules/<key>/`), external pack rules and bundled defaults.
+// A project rule with the same concern (file name) replaces a non-mandatory pack rule or bundled
+// default; any pack rule replaces a bundled default with the same concern. Mandatory pack rules
+// stay above project rules and cannot be shadowed.
+function ownRules(
+  key: string,
+  prReview: Rule[],
+  packs: readonly LoadedRulePack[],
+): { mandatory: Rule[]; own: Rule[]; pack: Rule[]; defaults: Rule[] } {
   const own = prReview.filter((r) => r.name.startsWith(`.pr-review/rules/${key}/`));
-  const overridden = new Set(own.map((r) => basename(r.name)));
+  const projectConcerns = new Set(own.map((r) => basename(r.name)));
+  const allPack = packs.flatMap((p) => (p.rules[key] ?? []).map(toPackRule));
+  const mandatory = allPack.filter((r) => r.mandatory === true);
+  const pack = allPack.filter(
+    (r) => r.mandatory !== true && !projectConcerns.has(basename(r.name)),
+  );
+  const overridden = new Set([
+    ...projectConcerns,
+    ...mandatory.map((r) => basename(r.name)),
+    ...pack.map((r) => basename(r.name)),
+  ]);
   const defaults = (DEFAULTS[key] ?? []).filter((r) => !overridden.has(basename(r.name)));
-  return { own, defaults };
+  return { mandatory, own, pack, defaults };
 }
 
 export async function discoverRules(
@@ -148,6 +180,7 @@ export async function discoverRules(
   cwd: string,
   baseSha: string,
   changedPaths: string[] = [],
+  packs: readonly LoadedRulePack[] = [],
 ): Promise<DiscoveredRules> {
   const git = async (...args: string[]) => (await exec('git', args, { cwd })).stdout;
   const paths = (await git('ls-tree', '-r', '--name-only', '-z', baseSha))
@@ -174,18 +207,26 @@ export async function discoverRules(
   );
   return {
     forReviewer(key) {
-      const { own, defaults } = ownRules(key, prReview);
+      const { mandatory, own, pack, defaults } = ownRules(key, prReview, packs);
       return {
         rules: [
+          ...mandatory,
           ...own,
           ...agents,
           ...adrs,
           ...(key === 'standards' ? toolConfigs : []),
+          ...pack,
           ...defaults,
         ],
-        // Domain rules: `.pr-review/rules/domain/*.md`, or nested AGENTS.md/CLAUDE.md scoped to the change.
+        // Domain rules: `.pr-review/rules/domain/*.md`, nested AGENTS.md/CLAUDE.md, or a domain pack.
         missing:
-          key === 'domain' && own.length === 0 && scoped.length === 0 ? NO_DOMAIN_RULES : null,
+          key === 'domain' &&
+          own.length === 0 &&
+          scoped.length === 0 &&
+          mandatory.length === 0 &&
+          pack.length === 0
+            ? NO_DOMAIN_RULES
+            : null,
         skipped,
       };
     },

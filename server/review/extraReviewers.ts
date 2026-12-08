@@ -45,10 +45,32 @@ export async function discoverExtraReviewers(
   return result;
 }
 
-// A reviewer, or why the file can't be one.
-function parseReviewerFile(key: string, text: string, reserved: string[]): Reviewer | string {
+// A reviewer from a repo file, or why the file can't be one.
+function parseReviewerFile(
+  key: string,
+  text: string,
+  reserved: readonly string[],
+): Reviewer | string {
+  return parseReviewerMarkdown(key, text, {
+    reserved,
+    intro: (name) =>
+      `You are the ${name} reviewer, a reviewer this repository defines in ${extraReviewerFile(key)}.`,
+  });
+}
+
+// Shared parser for extra reviewer Markdown files (both repo `.pr-review/reviewers/` and external
+// rule packs): validates the key, front matter (`name` only) and body, and caps the body size.
+export function parseReviewerMarkdown(
+  key: string,
+  text: string,
+  {
+    reserved,
+    intro,
+    reservedReason = 'a built-in agent',
+  }: { reserved: readonly string[]; intro: (name: string) => string; reservedReason?: string },
+): Reviewer | string {
   if (!KEY.test(key)) return 'the file name must be a lowercase key (letters, digits, "-" or "_")';
-  if (reserved.includes(key)) return `"${key}" is a built-in agent; rename the file`;
+  if (reserved.includes(key)) return `"${key}" is ${reservedReason}; rename the file`;
 
   const front = readFrontMatter(text);
   if (typeof front === 'string') return front;
@@ -61,7 +83,7 @@ function parseReviewerFile(key: string, text: string, reserved: string[]): Revie
     key,
     name,
     model: EXTRA_REVIEWER_MODEL,
-    focus: `You are the ${name} reviewer, a reviewer this repository defines in ${extraReviewerFile(key)}. Its instructions:\n\n${body.trim()}\n\nRate a finding "blocker" only if those instructions make it mandatory or the change is clearly broken.`,
+    focus: `${intro(name)} Its instructions:\n\n${body.trim()}\n\nRate a finding "blocker" only if those instructions make it mandatory or the change is clearly broken.`,
   };
 }
 

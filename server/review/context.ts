@@ -18,6 +18,7 @@ import {
   reviewDiff,
 } from './largePr';
 import { findPushback, type Pushback } from './pushback';
+import type { LoadedRulePack } from './rulePacks';
 import { type DiscoveredRules, discoverRules, type ReviewerRules } from './rules';
 
 // What every reviewer is given up front (spec §6.3).
@@ -44,7 +45,12 @@ const PRIOR_STATES = new Set<Draft['state']>(['accepted', 'discarded', 'posted']
 
 // `config`: the repo config, already parsed (see ReviewPlan).
 export async function gatherContext(
-  { db, exec, github }: { db: Db; exec: Exec; github: GitHub },
+  {
+    db,
+    exec,
+    github,
+    rulePacks = [],
+  }: { db: Db; exec: Exec; github: GitHub; rulePacks?: readonly LoadedRulePack[] | undefined },
   session: Session,
   config: RepoConfig,
 ): Promise<ReviewContext> {
@@ -60,7 +66,13 @@ export async function gatherContext(
   const changedPaths = (await changedPathsBothSides(exec, session)).filter((p) =>
     exclusions.every((g) => !matchesGlob(p, g)),
   );
-  const rules = await discoverRules(exec, session.worktreePath, session.baseSha, changedPaths);
+  const rules = await discoverRules(
+    exec,
+    session.worktreePath,
+    session.baseSha,
+    changedPaths,
+    rulePacks,
+  );
   const diff = await reviewDiff(range, largePrOptions(config));
   const history = listPrHistory(db, session.id);
   // A follow-up is a reply in a thread, not an issue of its own: the thread is the prior issue.
@@ -139,8 +151,16 @@ async function changedPathsBothSides(exec: Exec, session: Session): Promise<stri
 // The rules section: how to read the rules, what was cut to fit, then each rule.
 export function renderRules({ rules: list, missing, skipped }: ReviewerRules): string {
   const truncated = list.filter((r) => r.truncated).map((r) => r.name);
+  const hasPack = list.some((r) => r.source === 'pack');
+  const hasPrivate = list.some((r) => r.visibility === 'private');
   return [
     'Rules are listed highest precedence first. Project rules win over the bundled defaults wherever they conflict. Cite rules in `rulesUsed` by their `name` and `source`.',
+    ...(hasPack ? ['External rule packs are labelled source "pack".'] : []),
+    ...(hasPrivate
+      ? [
+          'Private rule packs are confidential: cite them only by name and source, and never quote or reproduce their text verbatim.',
+        ]
+      : []),
     ...(list.some((r) => r.tier === 'tool-config')
       ? [
           "The project's linter, formatter and compiler configs are included. Never flag anything they explicitly allow or turn off.",

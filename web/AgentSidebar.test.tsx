@@ -458,6 +458,50 @@ describe("an agent's prompt", () => {
     );
   });
 
+  it("hides a private pack reviewer's prompt and shows a public pack reviewer's read-only", async () => {
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/api/sessions/1/agents/cloud-sec/prompt')
+        return Response.json({
+          before: '',
+          text: '',
+          after: '',
+          editable: false,
+          overridden: false,
+          redacted: true,
+          pack: 'pro-sec',
+        });
+      if (url === '/api/sessions/1/agents/docs-check/prompt')
+        return Response.json({
+          ...prompt,
+          text: 'Check README updates.',
+          editable: false,
+          file: 'pack/oss-pack/reviewers/docs-check.md',
+        });
+      return new Response('not found', { status: 404 });
+    });
+    render(<AgentSidebar sessionId={1} />);
+    FakeEventSource.at(0).emit('runs', [
+      { ...run, agentKey: 'cloud-sec', name: 'Cloud Security' },
+      { ...run, id: 2, agentKey: 'docs-check', name: 'Docs Check' },
+    ]);
+
+    const priv = screen.getByRole('article', { name: 'Cloud Security' });
+    await userEvent.click(within(priv).getByRole('button', { name: 'Prompt' }));
+    const privDialog = await screen.findByRole('dialog', { name: 'Cloud Security prompt' });
+    expect(await within(privDialog).findByText(/private rule pack/i)).toBeTruthy();
+    expect(privDialog.textContent).toContain('pro-sec');
+    expect(within(privDialog).queryByRole('textbox')).toBeNull();
+    expect(within(privDialog).queryByRole('button', { name: 'Save' })).toBeNull();
+    await userEvent.click(within(privDialog).getByRole('button', { name: 'Cancel' }));
+
+    const pub = screen.getByRole('article', { name: 'Docs Check' });
+    await userEvent.click(within(pub).getByRole('button', { name: 'Prompt' }));
+    const pubDialog = await screen.findByRole('dialog', { name: 'Docs Check prompt' });
+    expect(await within(pubDialog).findByText(/Check README updates\./)).toBeTruthy();
+    expect(pubDialog.textContent).toContain('pack/oss-pack/reviewers/docs-check.md');
+    expect(pubDialog.textContent).not.toContain('in the repo');
+  });
+
   it("opens the Cartographer's guidance editable from its card", async () => {
     fetchMock.mockImplementation(async (url: string) =>
       url === '/api/sessions/1/agents/cartographer/prompt'

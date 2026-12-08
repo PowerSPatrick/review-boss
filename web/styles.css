@@ -2673,6 +2673,9 @@ ul.rules-used code {
 .badge.rule-project {
   --c: var(--accent);
 }
+.badge.rule-pack {
+  --c: var(--status-working);
+}
 .rerun-form {
   flex-direction: column;
   flex-wrap: nowrap;

@@ -11,6 +11,7 @@ import type { Exec } from '../exec';
 import type { GitHub } from '../github';
 import { RebaseConflict } from '../rebase';
 import type { AgentRuns } from '../review/agentRuns';
+import type { LoadedRulePack } from '../review/rulePacks';
 import type { Session } from '../session';
 import { getSession, type SessionStore } from '../sessions';
 
@@ -31,6 +32,8 @@ export interface RouteContext {
   runnerFallback: string | null; // why the CLI backend runs instead of the default hc
   // Closers of the open SSE streams, ended before the HTTP server closes.
   openStreams: Set<() => void>;
+  // External rule packs loaded at startup or injected by a host wrapper.
+  rulePacks: readonly LoadedRulePack[];
 }
 
 export const idParam = { params: { type: 'object', properties: { id: { type: 'integer' } } } };

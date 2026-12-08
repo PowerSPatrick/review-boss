@@ -38,7 +38,14 @@ import {
 } from './followUp';
 import { deleteOverride, OverrideError, readOverride, saveOverride } from './promptOverrides';
 import type { Pushback } from './pushback';
-import { type Reviewer, REVIEWERS, reviewerSpec, type ReviewResult } from './reviewers';
+import {
+  PRIVATE_RULE_GUARD,
+  type Reviewer,
+  REVIEWERS,
+  reviewerSpec,
+  type ReviewResult,
+} from './reviewers';
+import { isPackReviewer, type LoadedRulePack } from './rulePacks';
 import type { ReviewerRules } from './rules';
 
 export type Agent = Reviewer | Cartographer | FollowUpAgent;
@@ -59,6 +66,8 @@ export interface Brief<T> {
   diff: PromptDiff; // the diff in `prompt`, for a backend that sends it as files (#90)
   // The PR history as it stood before the run (#22): what the matching agent checks findings against.
   prior: PriorIssues;
+  // True when the run uses a private rule pack or private pack reviewer: hides assistant reasoning.
+  redactTranscript: boolean;
 }
 
 // What a follow-up run is started with (#23): its brief and the threads it answers.
@@ -108,24 +117,32 @@ interface PromptParts {
 export type PromptView =
   // A built-in agent's: `overridden` = the repo has a prompt override for it.
   | (PromptParts & { editable: true; overridden: boolean })
-  // An extra reviewer's, edited in `file`, the repo file that defines it, instead.
-  | (PromptParts & { editable: false; overridden: false; file: string });
+  // An extra or public-pack reviewer's, edited in `file` instead.
+  | (PromptParts & { editable: false; overridden: false; file: string; redacted?: false })
+  // A private-pack reviewer's: prompt prose stays server-side.
+  | {
+      before: '';
+      text: '';
+      after: '';
+      editable: false;
+      overridden: false;
+      redacted: true;
+      pack: string;
+    };
 
 // Stands in for the editable part, to find where the spec builders put it.
 const EDITABLE = '\0editable\0';
 
 export async function reviewPlan(
-  deps: { db: Db; exec: Exec; github: GitHub },
+  deps: { db: Db; exec: Exec; github: GitHub; rulePacks?: readonly LoadedRulePack[] | undefined },
   session: Session,
 ): Promise<ReviewPlan> {
+  const rulePacks = deps.rulePacks ?? [];
+  const packReviewers = rulePacks.flatMap((p) => p.reviewers);
+  const reserved = [...BUILT_IN_AGENTS.map((a) => a.key), ...packReviewers.map((r) => r.key)];
   // Read from the main repo, which holds the fetched commits and outlives the worktree.
-  const extras = await discoverExtraReviewers(
-    deps.exec,
-    session.repo,
-    session.baseSha,
-    BUILT_IN_AGENTS.map((a) => a.key),
-  );
-  const agents: Agent[] = [...REVIEWERS, ...extras.reviewers, CARTOGRAPHER];
+  const extras = await discoverExtraReviewers(deps.exec, session.repo, session.baseSha, reserved);
+  const agents: Agent[] = [...REVIEWERS, ...packReviewers, ...extras.reviewers, CARTOGRAPHER];
   const config = parseRepoConfig(
     await readRepoConfig(deps.exec, session.repo, session.baseSha),
     agents.map((a) => a.key),
@@ -179,30 +196,53 @@ export async function reviewPlan(
         prompt: await followUpPrompt(ctx, session, pushback, readHead),
         diff: promptDiff(ctx.diff, session),
         prior: { drafts: [], threads: [], restored: [] },
+        redactTranscript: false,
         pushback,
       };
     }
     // The Cartographer's prompt starts with its own task; a reviewer's with the default one.
     const task =
       agent.key === CARTOGRAPHER.key ? cartographerTask(reviewSubject(session)) : undefined;
+    const rules = ctx.rules.forReviewer(agent.key);
+    const redactTranscript =
+      (isPackReviewer(agent) && agent.visibility === 'private') ||
+      rules.rules.some((r) => r.visibility === 'private');
+    const baseSpec = specOf(started(agent).agent);
+    const spec = redactTranscript
+      ? { ...baseSpec, systemPrompt: `${baseSpec.systemPrompt}\n${PRIVATE_RULE_GUARD}` }
+      : baseSpec;
     return {
-      rules: ctx.rules.forReviewer(agent.key),
+      rules,
       config: config.config.reviewers[agent.key],
-      spec: specOf(started(agent).agent),
+      spec,
       prompt: buildPrompt(ctx, session, agent.key, task),
       diff: promptDiff(ctx.diff, session),
       prior: { drafts: ctx.priorDrafts, threads: ctx.threads, restored: ctx.restoredDrafts },
+      redactTranscript,
     };
   }
   function promptView(key: string): PromptView | undefined {
     const agent = agentOf(key);
     if (!agent) return undefined;
+    if (isPackReviewer(agent) && agent.visibility === 'private') {
+      return {
+        before: '',
+        text: '',
+        after: '',
+        editable: false,
+        overridden: false,
+        redacted: true,
+        pack: agent.packId,
+      };
+    }
     const shown = started(agent);
     const { text, replaced } = editablePart(shown.agent);
     const [before = '', after = ''] = specOf(replaced(EDITABLE)).systemPrompt.split(EDITABLE);
-    return isBuiltIn(agent)
-      ? { before, text, after, editable: true, overridden: shown.overridden }
-      : { before, text, after, editable: false, overridden: false, file: extraReviewerFile(key) };
+    if (isBuiltIn(agent)) {
+      return { before, text, after, editable: true, overridden: shown.overridden };
+    }
+    const file = isPackReviewer(agent) ? agent.file : extraReviewerFile(key);
+    return { before, text, after, editable: false, overridden: false, file };
   }
   // Applies `change` to a built-in agent's prompt override, then views its prompt.
   function changePrompt(key: string, change: () => void): PromptView | undefined {

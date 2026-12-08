@@ -142,6 +142,15 @@ describe('agent detail content', () => {
     expect(detail.querySelector('details')).toBeNull();
   });
 
+  it('notes when assistant reasoning is hidden for a private rule pack run', async () => {
+    const { detail } = await openDetail({ ...done, transcriptRedacted: true });
+    expect(
+      await within(detail).findByText(
+        'Assistant reasoning is hidden because this run uses a private rule pack.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('renders the summary as Markdown, including older summaries with inline " - " bullets', async () => {
     const { detail } = await openDetail({
       ...done,

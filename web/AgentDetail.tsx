@@ -114,6 +114,7 @@ export function AgentDetail({
         runId={run.id}
         live={live}
         finished={run.status === 'done' || run.status === 'error'}
+        redacted={run.transcriptRedacted === true}
       />
       <Rerun sessionId={sessionId} run={run} />
     </section>

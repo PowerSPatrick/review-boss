@@ -1,6 +1,6 @@
 import { writeFile } from 'node:fs/promises';
 import { homedir, networkInterfaces } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../shared/errors';
@@ -11,6 +11,8 @@ import { xdgTerminals } from './agents/openTerminal';
 import { spawnAgent } from './agents/spawn';
 import { type CliOptions, parseOptions, reachableUrls, USAGE } from './cliOptions';
 import { exec, spawnDetached } from './exec';
+import { BUILT_IN_AGENTS } from './review/plan';
+import { type LoadedRulePack, loadRulePacks } from './review/rulePacks';
 import { startServer } from './start';
 import { readVersion } from './version';
 
@@ -34,6 +36,19 @@ if (options.version) {
 }
 const home = env['REVIEW_BOSS_HOME'] ?? join(homedir(), '.review-boss');
 const roots = (env['REVIEW_BOSS_ROOTS'] ?? join(homedir(), 'develops')).split(':').filter(Boolean);
+const packDirs = (env['REVIEW_BOSS_RULE_PACKS'] ?? '').split(delimiter).filter(Boolean);
+let rulePacks: LoadedRulePack[] = [];
+if (packDirs.length > 0) {
+  try {
+    rulePacks = await loadRulePacks(
+      packDirs,
+      BUILT_IN_AGENTS.map((a) => a.key),
+    );
+  } catch (err) {
+    console.error(`Could not load rule packs: ${errorMessage(err)}`);
+    process.exit(2);
+  }
+}
 const webDir = fileURLToPath(new URL('../web/dist', import.meta.url));
 
 // Agents run in herdr-core terminals when hc is available (spec §6.8, ADR 0002), else `claude -p`.
@@ -84,6 +99,7 @@ const { app, port } = await startServer({
   ...(useHc && { terminals: xdgTerminals(spawnDetached) }),
   runnerFallback: choice.fallback,
   checkUpdatesOnStart: true,
+  ...(rulePacks.length > 0 && { rulePacks }),
   ...(launcher && { launcher }),
 });
 const urls = reachableUrls(host, port, networkInterfaces());

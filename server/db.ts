@@ -332,6 +332,8 @@ const migrations: string[] = [
    ALTER TABLE agent_runs ADD COLUMN cache_read_tokens INTEGER;
    ALTER TABLE agent_runs ADD COLUMN cache_creation_tokens INTEGER;
    ALTER TABLE agent_runs ADD COLUMN num_turns INTEGER;`,
+  // External private rule packs: 1 when assistant reasoning entries are withheld from transcripts.
+  `ALTER TABLE agent_runs ADD COLUMN transcript_redacted INTEGER NOT NULL DEFAULT 0`,
 ];
 
 // At startup only (buildApp), before the server listens, so the synchronous mkdir blocks nothing;
